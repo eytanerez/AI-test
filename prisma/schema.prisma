@@ -1,0 +1,885 @@
+// Calibre - Complete Database Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER & AUTHENTICATION
+// ============================================
+
+enum UserRole {
+  BUYER
+  DEALER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+  DEACTIVATED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  password      String?
+  name          String?
+  role          UserRole  @default(BUYER)
+  status        AccountStatus @default(PENDING_VERIFICATION)
+
+  // Profile
+  avatar        String?
+  phone         String?
+  phoneVerified Boolean   @default(false)
+  twoFactorEnabled Boolean @default(false)
+
+  // Timestamps
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  lastLoginAt   DateTime?
+
+  // Relations
+  accounts      Account[]
+  sessions      Session[]
+  dealerProfile DealerProfile?
+  listings      Listing[]
+  orders        Order[]     @relation("buyer")
+  sales         Order[]     @relation("seller")
+  reviews       Review[]    @relation("reviewer")
+  receivedReviews Review[]  @relation("reviewee")
+  messages      Message[]
+  watchVault    WatchVault[]
+  notifications Notification[]
+  savedSearches SavedSearch[]
+  wishlists     Wishlist[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================
+// DEALER PROFILE
+// ============================================
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model DealerProfile {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+
+  // Business Information
+  businessName      String
+  businessType      String?  // LLC, Corporation, Sole Proprietor
+  taxId             String?  @unique // Encrypted
+  businessAddress   String
+  businessCity      String
+  businessState     String
+  businessCountry   String
+  businessZip       String
+
+  // Verification
+  verificationStatus VerificationStatus @default(PENDING)
+  verifiedAt        DateTime?
+  businessDocuments String[]  // URLs to uploaded documents
+
+  // Store Details
+  storeDescription  String?
+  storeLogo         String?
+  storeBanner       String?
+  customUrl         String?   @unique
+  businessHours     String?   // JSON
+
+  // Contact
+  customerServiceEmail String?
+  customerServicePhone String?
+  website           String?
+
+  // Social Media
+  instagram         String?
+  facebook          String?
+  twitter           String?
+
+  // Settings
+  autoAcceptReturns Boolean   @default(false)
+  returnWindow      Int       @default(14) // days
+  vacationMode      Boolean   @default(false)
+
+  // Stats
+  totalSales        Int       @default(0)
+  averageRating     Float     @default(0)
+  responseTime      Int?      // in minutes
+
+  // Stripe Connect
+  stripeAccountId   String?   @unique
+  stripeOnboarded   Boolean   @default(false)
+
+  // Timestamps
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamMembers       TeamMember[]
+
+  @@index([userId])
+  @@index([verificationStatus])
+  @@index([customUrl])
+}
+
+enum TeamRole {
+  ADMIN
+  MANAGER
+  STAFF
+}
+
+model TeamMember {
+  id              String   @id @default(cuid())
+  dealerProfileId String
+  email           String
+  name            String
+  role            TeamRole
+  permissions     String[] // JSON array of permissions
+
+  createdAt       DateTime @default(now())
+
+  dealerProfile   DealerProfile @relation(fields: [dealerProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([dealerProfileId, email])
+  @@index([dealerProfileId])
+}
+
+// ============================================
+// WATCH LISTINGS
+// ============================================
+
+enum ListingType {
+  SALE
+  AUCTION
+  MAKE_OFFER
+}
+
+enum ListingStatus {
+  DRAFT
+  ACTIVE
+  SOLD
+  RESERVED
+  DEACTIVATED
+}
+
+enum Condition {
+  NEW
+  EXCELLENT
+  VERY_GOOD
+  GOOD
+  FAIR
+}
+
+model Listing {
+  id                String   @id @default(cuid())
+  sellerId          String
+
+  // Listing Type
+  type              ListingType
+  status            ListingStatus @default(DRAFT)
+
+  // Watch Details
+  brand             String
+  model             String
+  referenceNumber   String?
+  year              Int?
+  serialNumber      String?  // Hidden from buyers
+
+  // Specifications
+  caseSize          Float?   // in mm
+  caseMaterial      String?
+  braceletMaterial  String?
+  braceletType      String?
+  movement          String?
+  caliber           String?
+  complications     String[] // Array of complications
+  powerReserve      Int?     // in hours
+  waterResistance   Int?     // in meters
+  dialColor         String?
+  bezelType         String?
+  crystalType       String?
+  gender            String?  // Men's, Women's, Unisex
+
+  // Condition
+  condition         Condition
+  conditionDetails  String?
+  serviceHistory    String?
+
+  // Pricing
+  price             Float
+  originalPrice     Float?   // For records
+  currency          String   @default("USD")
+
+  // Auction Specific
+  auctionStartPrice Float?
+  auctionReservePrice Float?
+  auctionEndDate    DateTime?
+  currentBid        Float?
+
+  // Availability
+  availability      String   @default("in_stock") // in_stock, on_order, coming_soon
+  location          String
+  locationCity      String?
+  locationCountry   String?
+
+  // Accessories
+  hasBox            Boolean  @default(false)
+  hasPapers         Boolean  @default(false)
+  hasWarranty       Boolean  @default(false)
+  accessories       String[] // Array of included accessories
+
+  // Media
+  images            String[] // Array of image URLs
+  videos            String[] // Array of video URLs
+  has360View        Boolean  @default(false)
+
+  // Description
+  title             String
+  description       String
+
+  // Authentication
+  isAuthenticated   Boolean  @default(false)
+  authenticatedAt   DateTime?
+  authenticationId  String?  @unique
+
+  // SEO & Discovery
+  slug              String   @unique
+  tags              String[]
+  featured          Boolean  @default(false)
+
+  // Stats
+  views             Int      @default(0)
+  saves             Int      @default(0)
+  inquiries         Int      @default(0)
+
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  publishedAt       DateTime?
+  soldAt            DateTime?
+
+  // Relations
+  seller            User     @relation(fields: [sellerId], references: [id])
+  orders            Order[]
+  bids              Bid[]
+  authentication    Authentication? @relation(fields: [authenticationId], references: [id])
+
+  @@index([sellerId])
+  @@index([status])
+  @@index([brand])
+  @@index([type])
+  @@index([slug])
+  @@index([featured])
+}
+
+// ============================================
+// AUCTION SYSTEM
+// ============================================
+
+model Bid {
+  id          String   @id @default(cuid())
+  listingId   String
+  bidderId    String
+  amount      Float
+  isAutoBid   Boolean  @default(false)
+  maxAmount   Float?   // For proxy bidding
+
+  createdAt   DateTime @default(now())
+
+  listing     Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+  @@index([bidderId])
+}
+
+// ============================================
+// AUTHENTICATION CENTER
+// ============================================
+
+enum AuthenticationStatus {
+  PENDING
+  RECEIVED
+  IN_QUEUE
+  AUTHENTICATING
+  PASSED
+  FAILED
+  FORWARDED
+}
+
+model Authentication {
+  id                String   @id @default(cuid())
+  orderId           String   @unique
+
+  // Status
+  status            AuthenticationStatus @default(PENDING)
+
+  // Authenticator
+  authenticatorId   String?
+  authenticatorNotes String?
+
+  // Process
+  receivedAt        DateTime?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  forwardedAt       DateTime?
+
+  // Results
+  isPassed          Boolean?
+  failureReason     String?
+
+  // Documentation
+  photos            String[] // Documentation photos
+  reportUrl         String?
+  certificateUrl    String?
+  blockchainHash    String?  // For digital certificate
+
+  // Verification Details
+  serialVerified    Boolean  @default(false)
+  movementVerified  Boolean  @default(false)
+  conditionVerified Boolean  @default(false)
+  stolenCheckPassed Boolean  @default(false)
+
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  order             Order    @relation(fields: [orderId], references: [id])
+  listing           Listing?
+
+  @@index([status])
+  @@index([authenticatorId])
+}
+
+// ============================================
+// ORDERS & PAYMENTS
+// ============================================
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAYMENT_RECEIVED
+  AWAITING_SHIPMENT
+  SHIPPED_TO_AUTH
+  IN_AUTHENTICATION
+  AUTH_PASSED
+  AUTH_FAILED
+  SHIPPED_TO_BUYER
+  DELIVERED
+  COMPLETED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  IN_ESCROW
+  RELEASED
+  REFUNDED
+  FAILED
+}
+
+model Order {
+  id                String   @id @default(cuid())
+  orderNumber       String   @unique
+
+  // Parties
+  buyerId           String
+  sellerId          String
+  listingId         String
+
+  // Pricing
+  itemPrice         Float
+  shippingCost      Float
+  insuranceCost     Float
+  platformFee       Float
+  totalAmount       Float
+  currency          String   @default("USD")
+
+  // Status
+  orderStatus       OrderStatus @default(PENDING_PAYMENT)
+  paymentStatus     PaymentStatus @default(PENDING)
+
+  // Payment
+  stripePaymentId   String?  @unique
+  stripeChargeId    String?
+  paymentMethod     String?  // card, bank_transfer, crypto, etc.
+
+  // Shipping
+  shippingAddress   String
+  shippingCity      String
+  shippingState     String
+  shippingCountry   String
+  shippingZip       String
+
+  billingAddress    String?
+  billingCity       String?
+  billingState      String?
+  billingCountry    String?
+  billingZip        String?
+
+  // Tracking
+  toAuthTrackingNumber   String?
+  toBuyerTrackingNumber  String?
+
+  shippedToAuthAt   DateTime?
+  receivedAtAuthAt  DateTime?
+  shippedToBuyerAt  DateTime?
+  deliveredAt       DateTime?
+
+  // Authentication
+  requiresAuth      Boolean  @default(true)
+  authenticationId  String?  @unique
+
+  // Completion
+  buyerConfirmedAt  DateTime?
+  completedAt       DateTime?
+
+  // Cancellation/Refund
+  cancelledAt       DateTime?
+  cancellationReason String?
+  refundedAt        DateTime?
+  refundAmount      Float?
+
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  buyer             User     @relation("buyer", fields: [buyerId], references: [id])
+  seller            User     @relation("seller", fields: [sellerId], references: [id])
+  listing           Listing  @relation(fields: [listingId], references: [id])
+  authentication    Authentication?
+
+  @@index([buyerId])
+  @@index([sellerId])
+  @@index([listingId])
+  @@index([orderStatus])
+  @@index([orderNumber])
+}
+
+// ============================================
+// REVIEWS & RATINGS
+// ============================================
+
+model Review {
+  id                String   @id @default(cuid())
+  orderId           String   @unique
+  reviewerId        String
+  revieweeId        String   // The dealer being reviewed
+
+  // Ratings (1-5 stars)
+  overallRating     Int
+  communicationRating Int?
+  accuracyRating    Int?
+  shippingRating    Int?
+  packagingRating   Int?
+
+  // Review
+  title             String?
+  comment           String?
+  photos            String[]
+
+  // Recommendation
+  wouldRecommend    Boolean  @default(true)
+
+  // Response
+  dealerResponse    String?
+  respondedAt       DateTime?
+
+  // Verification
+  isVerifiedPurchase Boolean @default(true)
+
+  // Moderation
+  isHidden          Boolean  @default(false)
+  hiddenReason      String?
+
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  reviewer          User     @relation("reviewer", fields: [reviewerId], references: [id])
+  reviewee          User     @relation("reviewee", fields: [revieweeId], references: [id])
+
+  @@index([reviewerId])
+  @@index([revieweeId])
+  @@index([overallRating])
+}
+
+// ============================================
+// MESSAGING SYSTEM
+// ============================================
+
+enum MessageType {
+  TEXT
+  OFFER
+  PHOTO
+  SYSTEM
+}
+
+model Message {
+  id          String   @id @default(cuid())
+  senderId    String
+  receiverId  String
+  listingId   String?
+
+  type        MessageType @default(TEXT)
+  content     String
+  attachments String[]
+
+  // Offer specific
+  offerAmount Float?
+  offerStatus String?  // pending, accepted, rejected, countered
+
+  // Status
+  isRead      Boolean  @default(false)
+  readAt      DateTime?
+
+  // Timestamps
+  createdAt   DateTime @default(now())
+
+  // Relations
+  sender      User     @relation(fields: [senderId], references: [id])
+
+  @@index([senderId])
+  @@index([receiverId])
+  @@index([listingId])
+  @@index([isRead])
+}
+
+// ============================================
+// WATCH VAULT (Collection Tracking)
+// ============================================
+
+model WatchVault {
+  id                String   @id @default(cuid())
+  userId            String
+
+  // Watch Details
+  brand             String
+  model             String
+  referenceNumber   String?
+  year              Int?
+  serialNumber      String?
+
+  // Purchase Information
+  purchaseDate      DateTime?
+  purchasePrice     Float?
+  purchaseFrom      String?  // Dealer name or private
+
+  // Current Value
+  currentValue      Float?
+  lastValueUpdate   DateTime?
+
+  // Condition
+  condition         Condition
+
+  // Accessories
+  hasBox            Boolean  @default(false)
+  hasPapers         Boolean  @default(false)
+  hasWarranty       Boolean  @default(false)
+
+  // Documentation
+  photos            String[]
+  receiptUrl        String?
+  certificateUrl    String?
+
+  // Service History
+  lastServiceDate   DateTime?
+  nextServiceDue    DateTime?
+  serviceHistory    String?  // JSON
+
+  // Insurance
+  isInsured         Boolean  @default(false)
+  insuranceValue    Float?
+  insuranceProvider String?
+  insurancePolicyNumber String?
+
+  // Visibility
+  isPublic          Boolean  @default(false)
+
+  // NFC Integration
+  nfcCardId         String?  @unique
+
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  user              User     @relation(fields: [userId], references: [id])
+  priceHistory      WatchPriceHistory[]
+
+  @@index([userId])
+  @@index([brand])
+  @@index([isPublic])
+}
+
+model WatchPriceHistory {
+  id              String   @id @default(cuid())
+  watchVaultId    String
+  price           Float
+  source          String   // market_data, manual, sale
+  recordedAt      DateTime @default(now())
+
+  watchVault      WatchVault @relation(fields: [watchVaultId], references: [id], onDelete: Cascade)
+
+  @@index([watchVaultId])
+  @@index([recordedAt])
+}
+
+// ============================================
+// MARKET DATA (ChronoPulse)
+// ============================================
+
+model MarketData {
+  id              String   @id @default(cuid())
+
+  // Watch Identification
+  brand           String
+  model           String
+  referenceNumber String?
+
+  // Price Data
+  averagePrice    Float
+  lowestPrice     Float
+  highestPrice    Float
+  medianPrice     Float
+
+  // Market Stats
+  totalListings   Int
+  soldLast30Days  Int
+  averageDaysToSell Int?
+
+  // Trends
+  priceChange7d   Float?   // Percentage
+  priceChange30d  Float?
+  priceChange90d  Float?
+  priceChange1y   Float?
+
+  // Timestamp
+  recordedAt      DateTime @default(now())
+
+  @@index([brand, model])
+  @@index([recordedAt])
+}
+
+// ============================================
+// WISHLIST & SAVED SEARCHES
+// ============================================
+
+model Wishlist {
+  id          String   @id @default(cuid())
+  userId      String
+  listingId   String
+
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@unique([userId, listingId])
+  @@index([userId])
+}
+
+model SavedSearch {
+  id          String   @id @default(cuid())
+  userId      String
+
+  name        String
+  filters     String   // JSON of search filters
+
+  // Alerts
+  emailAlerts Boolean  @default(true)
+  pushAlerts  Boolean  @default(false)
+
+  createdAt   DateTime @default(now())
+  lastAlertAt DateTime?
+
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+enum NotificationType {
+  ORDER_UPDATE
+  PAYMENT_RECEIVED
+  LISTING_SOLD
+  MESSAGE_RECEIVED
+  REVIEW_RECEIVED
+  PRICE_ALERT
+  AUCTION_OUTBID
+  AUCTION_WON
+  AUCTION_ENDING
+  AUTHENTICATION_UPDATE
+  SYSTEM
+}
+
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+
+  type        NotificationType
+  title       String
+  message     String
+  link        String?
+
+  isRead      Boolean  @default(false)
+  readAt      DateTime?
+
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+// ============================================
+// CONTENT & COMMUNITY
+// ============================================
+
+model Collection {
+  id          String   @id @default(cuid())
+
+  name        String
+  slug        String   @unique
+  description String?
+  coverImage  String?
+
+  // Curation
+  curatedBy   String?  // Staff member
+  featured    Boolean  @default(false)
+
+  // Filters/Criteria
+  criteria    String   // JSON of filters
+
+  isActive    Boolean  @default(true)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([slug])
+  @@index([featured])
+}
+
+model BlogPost {
+  id          String   @id @default(cuid())
+
+  title       String
+  slug        String   @unique
+  excerpt     String?
+  content     String
+  coverImage  String?
+
+  // Author
+  authorId    String
+  authorName  String
+
+  // SEO
+  metaTitle   String?
+  metaDescription String?
+
+  // Publishing
+  isPublished Boolean  @default(false)
+  publishedAt DateTime?
+
+  // Stats
+  views       Int      @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([slug])
+  @@index([isPublished])
+}
+
+// ============================================
+// ANALYTICS
+// ============================================
+
+model PageView {
+  id          String   @id @default(cuid())
+
+  path        String
+  referrer    String?
+  userAgent   String?
+  userId      String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([path])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model ListingView {
+  id          String   @id @default(cuid())
+
+  listingId   String
+  userId      String?
+  ipAddress   String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([listingId])
+  @@index([createdAt])
+}
